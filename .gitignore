@@ -1,0 +1,5 @@
+.build/
+/idb-libraries
+.DS_Store
+*.xcodeproj
+.swiftpm/

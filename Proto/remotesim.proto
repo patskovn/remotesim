@@ -1,0 +1,165 @@
+// What the remotesim client asks of remotesimd, the server beside a simulator.
+//
+// Three calls, over gRPC. The picture and the sound themselves do not travel
+// on them: `Stream` answers with where to find a QUIC session that carries
+// both (see Sources/RemoteSimWire).
+
+syntax = "proto3";
+
+package remotesim;
+
+service RemoteSim {
+  // What the simulator is: its screen in points, and where the buttons on its
+  // body are.
+  rpc Describe(DescribeRequest) returns (DescribeResponse) {}
+  // Streams the simulator's screen, and what it plays. The first response
+  // names a QUIC session to connect to; the call then stays open as the
+  // stream's lifetime: the client sends `stop`, or drops the call, to end it.
+  rpc Stream(stream StreamRequest) returns (stream StreamResponse) {}
+  // Input for the simulator, in order. A call holds the simulator's input for
+  // as long as it is open, so a client keeps one open for a burst of input and
+  // closes it when the input stops.
+  rpc Input(stream InputEvent) returns (InputResponse) {}
+}
+
+message DescribeRequest {}
+
+message DescribeResponse {
+  string udid = 1;
+  string name = 2;
+  // The screen in points, the unit a touch's place is given in.
+  double screen_width_points = 3;
+  double screen_height_points = 4;
+  // The radius of the screen's corners in points; zero for square corners or
+  // when the device type does not say.
+  double screen_corner_radius = 5;
+  // The edge of the screen a button on the device's body is on.
+  enum Edge {
+    LEFT = 0;
+    RIGHT = 1;
+    TOP = 2;
+    BOTTOM = 3;
+  }
+  // A button on the device's body, placed against the screen.
+  message Button {
+    // What the device's description calls it, such as "volume-up" or "power".
+    string name = 1;
+    string title = 2;
+    Edge edge = 3;
+    // Along the edge, in points of the screen from its top or left end: where
+    // the button starts and how long it is.
+    double start = 4;
+    double length = 5;
+  }
+  // Empty when Xcode describes no body for the device type.
+  repeated Button buttons = 6;
+}
+
+message StreamRequest {
+  enum Codec {
+    HEVC = 0;
+    H264 = 1;
+  }
+  enum Chroma {
+    // 4:2:0, 8 bits: colour at half the resolution in each direction.
+    CHROMA_420 = 0;
+    // 4:4:4, 10 bits (HEVC Main 4:4:4 10): colour at full resolution, which
+    // keeps coloured text sharp. A server whose encoder cannot do it sends
+    // 4:2:0.
+    CHROMA_444 = 1;
+  }
+  message Start {
+    Codec codec = 1;
+    // A fixed frame rate; zero sends a frame when the screen changes.
+    uint64 fps = 2;
+    // Scales the screen by this factor before encoding; zero or one for none.
+    double scale_factor = 3;
+    // Bits per second on average; zero lets the server choose.
+    double average_bitrate = 4;
+    // Seconds between periodic keyframes. Zero for none: the client asks for
+    // the keyframes it needs over the QUIC session.
+    double key_frame_interval = 5;
+    Chroma chroma = 6;
+    // Also send what the simulator plays. While it is sent the server's Mac
+    // does not play it itself.
+    bool audio = 7;
+    // The UDP port for the QUIC session to listen on; zero picks a free one.
+    uint32 quic_port = 8;
+  }
+  message Stop {}
+  oneof control {
+    Start start = 1;
+    Stop stop = 2;
+  }
+}
+
+message StreamResponse {
+  // Where the stream is. The server presents a self-signed certificate made
+  // for this session: the client accepts it only if its DER encoding hashes to
+  // `certificate_sha256`, then opens a bidirectional stream and sends `token`
+  // before anything is sent to it.
+  message Session {
+    uint32 port = 1;
+    bytes certificate_sha256 = 2;
+    bytes token = 3;
+    string alpn = 4;
+    // Set when the request asked for audio.
+    Audio audio = 5;
+  }
+  // The simulator's sound in the session: Opus packets on a stream of their own.
+  message Audio {
+    // Empty when the sound is sent. Otherwise why it is not, for the person
+    // watching: the session then carries video alone.
+    string unavailable_reason = 1;
+    uint32 sample_rate = 2;
+    uint32 channels = 3;
+    // The frames in every packet.
+    uint32 frames_per_packet = 4;
+  }
+  oneof output {
+    Session session = 1;
+  }
+}
+
+message InputEvent {
+  enum Direction {
+    DOWN = 0;
+    UP = 1;
+  }
+  enum Button {
+    HOME = 0;
+    LOCK = 1;
+    VOLUME_UP = 2;
+    VOLUME_DOWN = 3;
+    SIDE_BUTTON = 4;
+    SIRI = 5;
+  }
+  // A finger on the screen, in points. A second `DOWN` without an `UP` moves
+  // the finger.
+  message Touch {
+    Direction direction = 1;
+    double x = 2;
+    double y = 3;
+  }
+  message ButtonPress {
+    Direction direction = 1;
+    Button button = 2;
+  }
+  // A key of the hardware keyboard, by its usage on the USB HID keyboard page.
+  message Key {
+    Direction direction = 1;
+    uint32 keycode = 2;
+  }
+  // Text typed on the hardware keyboard, in the simulator's keyboard layout.
+  message Text {
+    string text = 1;
+  }
+  oneof event {
+    Touch touch = 1;
+    ButtonPress button = 2;
+    Key key = 3;
+    Text text = 4;
+  }
+}
+
+message InputResponse {}

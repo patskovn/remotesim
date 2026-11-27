@@ -1,11 +1,12 @@
 # remotesim
 
-Watch and drive an iOS Simulator that runs on another Mac, from a terminal on this one.
+Watch and drive an iOS Simulator that runs on another Mac, from a terminal on this one, and
+install apps on it.
 
-- **`remotesimd`** runs beside the simulator. It streams the simulator's screen and sound and
-  takes input for it.
-- **`remotesim`** runs where you sit. It draws the screen in the terminal, plays the sound, and
-  sends back what you do with the mouse and keyboard.
+- **`remotesimd`** runs beside the simulator. It streams the simulator's screen and sound, takes
+  input for it and installs the apps it is sent.
+- **`remotesim`** runs where you sit. It draws the screen in the terminal, plays the sound, sends
+  back what you do with the mouse and keyboard, and sends the apps you drop on it.
 
 ```
 laptop                                         Mac with the simulator
@@ -13,8 +14,9 @@ laptop                                         Mac with the simulator
 │ remotesim               │ ─ describe ─────▶ │ remotesimd                   │
 │  terminal (kitty        │ ─ stream ───────▶ │  idb's libraries             │
 │  graphics), speakers    │ ─ input ────────▶ │   screen: framebuffer → HEVC │
-│                         │                   │   sound: Core Audio tap →    │
-│                         │ ◀═ QUIC (UDP) ═══ │          Opus                │
+│                         │ ─ install ──────▶ │   sound: Core Audio tap →    │
+│                         │                   │          Opus                │
+│                         │ ◀═ QUIC (UDP) ═══ │   apps: unpack → install     │
 └─────────────────────────┘   frames + audio  └──────────────────────────────┘
 ```
 
@@ -44,8 +46,43 @@ remotesim --server <host>:10900
 - What the simulator plays is heard on your Mac, and not on the simulator's Mac while you watch.
   The simulator's volume buttons change how loud.
 
-`remotesim --help` lists the options: `--no-control` to only watch, `--no-audio`, `--chroma 420`
-for a Mac that cannot decode HEVC 4:4:4, `--fps`, `--scale`, `--bitrate`, and logs for measuring.
+`remotesim show --help` lists the options: `--no-control` to only watch, `--no-audio`,
+`--chroma 420` for a Mac that cannot decode HEVC 4:4:4, `--fps`, `--scale`, `--bitrate`, and logs
+for measuring. `remotesim` alone is `remotesim show`.
+
+## Installing an app
+
+Drop an app on the terminal the picture is in, or name it:
+
+```sh
+remotesim install --server <host>:10900 MyApp.app
+remotesim install --server <host>:10900 MyApp.app --no-launch   # leave the screen as it is
+```
+
+The app is an `.app` bundle built for the simulator, or an archive of one: a zip or a tar, the tar
+plain or compressed with gzip or zstd. It is installed on the simulator and brought to the front;
+an app that was running is started again. How far the install has got, and how it went, is shown
+on the row under the picture, or by the command.
+
+For a script or an agent, `remotesim install` writes its progress to stderr as lines when that is
+not a terminal: one when a stage begins and, while the app is sent, one for every tenth of it (or
+every two seconds on a slow link). How it went goes to stdout, and the exit status is 0 only if
+the app was installed. `--json` makes that one JSON object on one line:
+
+```json
+{"bundle_id":"dev.example.myapp","install_ms":386,"installed":true,"launched":true,"launch_ms":24,"name":"MyApp","send_ms":1436,"sent_bytes":419512320,"total_ms":1854,"unpack_ms":1441}
+{"error":"There is nothing at /nope/Missing.app","installed":false}
+```
+
+Nothing is written on the way: a bundle is read as a tar and sent while it is read, and the
+server unpacks it while it arrives, then hands the bundle to the simulator. On a wired link that
+is as fast as the link: a 400 MB app took 1.7 seconds over 2.5 Gbit Ethernet, a quarter of a
+second of which was the simulator's own install. `remotesim install` prints where the time went.
+
+A terminal types the paths of files dropped on it, so a drop is told from typing by being the
+path of an app that is there: as it stands, escaped or quoted for a shell, or as a `file:` URL,
+with the terminal's paste marks around it or without. Anything else pasted is typed on the
+device as before.
 
 ## Building
 
@@ -56,17 +93,20 @@ swift build -c release --product remotesim
 ```
 
 The server drives the simulator through [idb](https://github.com/facebook/idb)'s libraries, which
-this package takes as a built libraries package. It needs four changes to idb's video stream that
-are not in idb yet; they are the `remotesim-essentials` branch of
-[patskovn/idb](https://github.com/patskovn/idb), four commits on top of idb's `main`:
+this package takes as a built libraries package. It needs five changes that are not in idb yet;
+they are the `remotesim-essentials` branch of [patskovn/idb](https://github.com/patskovn/idb), on
+top of idb's `main`:
 
 1. Read a simulator frame again when the Simulator drew into it meanwhile (torn frames).
 2. Push a simulator frame when it is presented, not on a pacer's deadline.
 3. Push the frame and the keyframe a full consumer had no room for.
 4. Encode HEVC at 4:4:4 when a stream asks for it.
+5. Package each C library's headers in a directory of its own.
 
-The first three are fixes this server works without, only worse. The fourth adds the option the
-server's code names, so the server does not compile against an idb without it.
+The first three are fixes to the video stream that this server works without, only worse. The
+fourth adds the option the server's code names, and the fifth makes the libraries package usable
+from SwiftPM together with idb's unpacking library, which installs need: without either, the
+server does not build.
 
 ```sh
 # In a clone of that branch, on a Mac with Xcode and XcodeGen:
@@ -102,12 +142,12 @@ Mac played, until the question timed out minutes later.
 
 | Path | What |
 |---|---|
-| `Proto/remotesim.proto` | The three calls a client makes: `Describe`, `Stream`, `Input`. |
+| `Proto/remotesim.proto` | The four calls a client makes: `Describe`, `Stream`, `Input`, `Install`. |
 | `Sources/RemoteSimProtocol` | Swift generated from it (`Scripts/generate-proto.sh`), checked in. |
 | `Sources/RemoteSimWire` | The bytes of the QUIC session that carries frames and audio, for both ends. |
-| `Sources/RemoteSimServer` | The server: the gRPC service, the QUIC session, audio capture, the device's body. |
+| `Sources/RemoteSimServer` | The server: the gRPC service, the QUIC session, audio capture, the device's body, installs. |
 | `Sources/remotesimd` | The server's executable. |
-| `Sources/remotesim` | The client: terminal drawing, input, audio playback. |
+| `Sources/remotesim` | The client: terminal drawing, input, audio playback, sending apps. |
 | `Sources/RemoteSimShm` | `shm_open` for the client, which Swift cannot call. |
 
 ## Tests

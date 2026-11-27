@@ -53,6 +53,9 @@ struct Show: AsyncParsableCommand {
     case hevc, h264
   }
 
+  /// Why the stream stops when the person watching ends it.
+  private static let interrupted = "interrupted"
+
   enum Chroma: String, ExpressibleByArgument {
     case subsampled = "420"
     case full = "444"
@@ -131,7 +134,11 @@ struct Show: AsyncParsableCommand {
     }
     let kittyOutput = try KittyTerminalOutput(isHEVC: codec == .hevc, showsButtons: !noControl && isatty(STDIN_FILENO) == 1, frameLogPath: kittyLog)
     kittyOutput.start()
-    defer { kittyOutput.finish() }
+    defer {
+      kittyOutput.finish()
+      // What was logged while the picture was up, now that there is room for it.
+      TerminalLog.shared.release()
+    }
     // The mouse and keyboard in the terminal drive the device, unless this is only for watching
     // or there is no terminal to read them from.
     var controller: DeviceController?
@@ -186,11 +193,15 @@ struct Show: AsyncParsableCommand {
       guard !stopping.withLock({ defer { $0 = true }; return $0 }) else {
         return
       }
-      log("stopping: \(reason)")
+      // A stop that was asked for needs no telling on the terminal it was asked in.
+      if reason != Self.interrupted || !TerminalLog.shared.isHolding {
+        log("stopping: \(reason)")
+      }
       control.yield(.with { $0.stop = .init() })
       control.finish()
       // The server normally ends the call at once; after a network drop it never answers.
       DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
+        TerminalLog.shared.release()
         log("the server did not end the stream within 5 s; exiting")
         Darwin.exit(1)
       }
@@ -200,7 +211,7 @@ struct Show: AsyncParsableCommand {
       if stopping.withLock({ $0 }) {
         Darwin.exit(130)
       }
-      stop("interrupted")
+      stop(Self.interrupted)
     }
     defer { signals.forEach { $0.cancel() } }
     if let duration {
@@ -355,11 +366,16 @@ struct Show: AsyncParsableCommand {
     show("Installing \(name)")
     do {
       let installed = try await AppInstall.run(path: path, launch: true, service: service) { show(AppInstall.line(for: $0, name: name)) }
-      log("\(AppInstall.summary(of: installed)): \(AppInstall.breakdown(of: installed))")
       show(AppInstall.summary(of: installed))
+      // For a log that is kept; on the terminal the row under the picture has said it.
+      if !TerminalLog.shared.isHolding {
+        log("\(AppInstall.summary(of: installed)): \(AppInstall.breakdown(of: installed))")
+      }
     } catch {
-      log("cannot install \(name): \(error)")
       show("Cannot install \(name): \(error)")
+      if !TerminalLog.shared.isHolding {
+        log("cannot install \(name): \(error)")
+      }
     }
   }
 
@@ -385,6 +401,59 @@ struct Show: AsyncParsableCommand {
   }
 }
 
+/// Writes a line to stderr, or keeps it while the picture is on the terminal stderr writes to.
 func log(_ message: String) {
-  FileHandle.standardError.write(Data("remotesim: \(message)\n".utf8))
+  TerminalLog.shared.write("remotesim: \(message)\n")
+}
+
+/// What is logged while the picture has the terminal. Stderr is usually that same terminal, where
+/// a line would be written across the picture, so the lines are kept until the picture is gone
+/// and written then. A stderr that goes anywhere else gets every line as it is logged.
+final class TerminalLog: Sendable {
+  static let shared = TerminalLog()
+
+  /// The most lines kept; the ones before them are dropped.
+  static let mostHeld = 200
+
+  private let held = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+  private let output: @Sendable (String) -> Void
+
+  init(output: @escaping @Sendable (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }) {
+    self.output = output
+  }
+
+  /// Whether lines are being kept, which is while a line written would land on the picture.
+  var isHolding: Bool {
+    held.withLock { $0 != nil }
+  }
+
+  func write(_ line: String) {
+    let kept = held.withLock { lines -> Bool in
+      guard lines != nil else {
+        return false
+      }
+      lines?.append(line)
+      if let count = lines?.count, count > Self.mostHeld {
+        lines?.removeFirst(count - Self.mostHeld)
+      }
+      return true
+    }
+    if !kept {
+      output(line)
+    }
+  }
+
+  /// The picture is on the terminal: keeps the lines from here on.
+  func hold() {
+    held.withLock { $0 = $0 ?? [] }
+  }
+
+  /// The picture is gone: writes the lines that were kept, and every line after as it is logged.
+  func release() {
+    let lines = held.withLock { lines -> [String] in
+      defer { lines = nil }
+      return lines ?? []
+    }
+    lines.forEach(output)
+  }
 }

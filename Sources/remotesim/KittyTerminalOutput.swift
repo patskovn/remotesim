@@ -528,6 +528,10 @@ final class KittyTerminalOutput: @unchecked Sendable {
     // layout clears the picture and the buttons where they were, which the new ones need not cover.
     let signature = layout.signature
     let redraw = drawnFrames == 0 || afterResize || signature != drawnSignature
+    if drawnFrames == 0, isatty(STDERR_FILENO) == 1 {
+      // From the first frame on the terminal is the picture's: what is logged waits until it is gone.
+      TerminalLog.shared.hold()
+    }
     drawnSignature = signature
     drawnLayout = layout
     // The buttons are drawn once for a layout: nothing a frame draws touches them.

@@ -57,12 +57,24 @@ public enum RemoteSimServer {
     return (simulator, set)
   }
 
+  /// How much a client may send ahead of what the server has read, per call and per connection.
+  static let receiveWindow = 16 << 20
+  /// The most a client may put in one HTTP/2 frame: a chunk of an app as it sends them.
+  static let largestFrame = 1 << 20
+
   /// Serves `simulator` on `port` of every interface until the task is cancelled. `listening` is
   /// called with the port once it is open.
   public static func serve(
     simulator: Simulator, port: Int, logger: any ControlCoreLogger, listening: @escaping @Sendable (Int) -> Void = { _ in }
   ) async throws {
-    let transport = HTTP2ServerTransport.Posix(address: .ipv6(host: "::", port: port), transportSecurity: .plaintext)
+    let transport = HTTP2ServerTransport.Posix(
+      address: .ipv6(host: "::", port: port), transportSecurity: .plaintext,
+      config: .defaults { config in
+        // For an app being installed. HTTP/2's defaults let a client send 64 KiB before it must wait
+        // to be told that they were read, which holds a wired link to a quarter of what it carries.
+        config.http2.targetWindowSize = Self.receiveWindow
+        config.http2.maxFrameSize = Self.largestFrame
+      })
     let server = GRPCServer(transport: transport, services: [RemoteSimService(simulator: simulator, logger: logger)])
     try await withThrowingTaskGroup(of: Void.self) { group in
       group.addTask {

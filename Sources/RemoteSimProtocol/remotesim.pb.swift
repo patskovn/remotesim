@@ -10,7 +10,7 @@
 
 // What the remotesim client asks of remotesimd, the server beside a simulator.
 //
-// Three calls, over gRPC. The picture and the sound themselves do not travel
+// Four calls, over gRPC. The picture and the sound themselves do not travel
 // on them: `Stream` answers with where to find a QUIC session that carries
 // both (see Sources/RemoteSimWire).
 
@@ -569,6 +569,182 @@ public nonisolated struct Remotesim_InputResponse: Sendable {
   // methods supported on all messages.
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Remotesim_InstallRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var payload: Remotesim_InstallRequest.OneOf_Payload? = nil
+
+  /// The first message.
+  public var start: Remotesim_InstallRequest.Start {
+    get {
+      if case .start(let v)? = payload {return v}
+      return Remotesim_InstallRequest.Start()
+    }
+    set {payload = .start(newValue)}
+  }
+
+  /// The next bytes of the archive that holds the .app bundle: a tar or a
+  /// zip, the tar plain or compressed with gzip or zstd. The server tells
+  /// them apart by their first bytes and unpacks as they arrive. The archive
+  /// ends where the client ends its side of the call.
+  public var chunk: Data {
+    get {
+      if case .chunk(let v)? = payload {return v}
+      return Data()
+    }
+    set {payload = .chunk(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Payload: Equatable, Sendable {
+    /// The first message.
+    case start(Remotesim_InstallRequest.Start)
+    /// The next bytes of the archive that holds the .app bundle: a tar or a
+    /// zip, the tar plain or compressed with gzip or zstd. The server tells
+    /// them apart by their first bytes and unpacks as they arrive. The archive
+    /// ends where the client ends its side of the call.
+    case chunk(Data)
+
+  }
+
+  public nonisolated struct Start: Sendable {
+    // SwiftProtobuf.Message conformance is added in an extension below. See the
+    // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+    // methods supported on all messages.
+
+    /// Bring the app to the front once it is installed, starting it again if
+    /// it was running.
+    public var launch: Bool = false
+
+    public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+    public init() {}
+  }
+
+  public init() {}
+}
+
+public nonisolated struct Remotesim_InstallResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var event: Remotesim_InstallResponse.OneOf_Event? = nil
+
+  public var progress: Remotesim_InstallResponse.Progress {
+    get {
+      if case .progress(let v)? = event {return v}
+      return Remotesim_InstallResponse.Progress()
+    }
+    set {event = .progress(newValue)}
+  }
+
+  public var installed: Remotesim_InstallResponse.Installed {
+    get {
+      if case .installed(let v)? = event {return v}
+      return Remotesim_InstallResponse.Installed()
+    }
+    set {event = .installed(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Event: Equatable, Sendable {
+    case progress(Remotesim_InstallResponse.Progress)
+    case installed(Remotesim_InstallResponse.Installed)
+
+  }
+
+  public nonisolated enum Stage: SwiftProtobuf.Enum, Swift.CaseIterable {
+    public typealias RawValue = Int
+
+    /// The archive is arriving and being unpacked.
+    case unpacking // = 0
+
+    /// The whole bundle is on the server's disk and the simulator is
+    /// installing it.
+    case installing // = 1
+    case launching // = 2
+    case UNRECOGNIZED(Int)
+
+    public init() {
+      self = .unpacking
+    }
+
+    public init?(rawValue: Int) {
+      switch rawValue {
+      case 0: self = .unpacking
+      case 1: self = .installing
+      case 2: self = .launching
+      default: self = .UNRECOGNIZED(rawValue)
+      }
+    }
+
+    public var rawValue: Int {
+      switch self {
+      case .unpacking: return 0
+      case .installing: return 1
+      case .launching: return 2
+      case .UNRECOGNIZED(let i): return i
+      }
+    }
+
+    // The compiler won't synthesize support with the UNRECOGNIZED case.
+    public static let allCases: [Remotesim_InstallResponse.Stage] = [
+      .unpacking,
+      .installing,
+      .launching,
+    ]
+
+  }
+
+  /// Sent when a stage begins.
+  public nonisolated struct Progress: Sendable {
+    // SwiftProtobuf.Message conformance is added in an extension below. See the
+    // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+    // methods supported on all messages.
+
+    public var stage: Remotesim_InstallResponse.Stage = .unpacking
+
+    public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+    public init() {}
+  }
+
+  /// The last message: the app is installed and, if asked for, in front.
+  public nonisolated struct Installed: Sendable {
+    // SwiftProtobuf.Message conformance is added in an extension below. See the
+    // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+    // methods supported on all messages.
+
+    public var bundleID: String = String()
+
+    public var name: String = String()
+
+    /// How long the server spent, in milliseconds. Unpacking is counted from
+    /// the first byte to the last file written, so it includes the time the
+    /// archive took to arrive.
+    public var unpackMs: UInt64 = 0
+
+    public var installMs: UInt64 = 0
+
+    /// Zero when the app was not launched.
+    public var launchMs: UInt64 = 0
+
+    /// The bytes of archive the server read.
+    public var archiveBytes: UInt64 = 0
+
+    public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+    public init() {}
+  }
 
   public init() {}
 }
@@ -1272,6 +1448,254 @@ nonisolated extension Remotesim_InputResponse: SwiftProtobuf.Message, SwiftProto
   }
 
   public static func ==(lhs: Remotesim_InputResponse, rhs: Remotesim_InputResponse) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Remotesim_InstallRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".InstallRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}start\0\u{1}chunk\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: Remotesim_InstallRequest.Start?
+        var hadOneofValue = false
+        if let current = self.payload {
+          hadOneofValue = true
+          if case .start(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.payload = .start(v)
+        }
+      }()
+      case 2: try {
+        var v: Data?
+        try decoder.decodeSingularBytesField(value: &v)
+        if let v = v {
+          if self.payload != nil {try decoder.handleConflictingOneOf()}
+          self.payload = .chunk(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.payload {
+    case .start?: try {
+      guard case .start(let v)? = self.payload else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    }()
+    case .chunk?: try {
+      guard case .chunk(let v)? = self.payload else { preconditionFailure() }
+      try visitor.visitSingularBytesField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Remotesim_InstallRequest, rhs: Remotesim_InstallRequest) -> Bool {
+    if lhs.payload != rhs.payload {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Remotesim_InstallRequest.Start: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = Remotesim_InstallRequest.protoMessageName + ".Start"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}launch\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.launch) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.launch != false {
+      try visitor.visitSingularBoolField(value: self.launch, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Remotesim_InstallRequest.Start, rhs: Remotesim_InstallRequest.Start) -> Bool {
+    if lhs.launch != rhs.launch {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Remotesim_InstallResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".InstallResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}progress\0\u{1}installed\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: Remotesim_InstallResponse.Progress?
+        var hadOneofValue = false
+        if let current = self.event {
+          hadOneofValue = true
+          if case .progress(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.event = .progress(v)
+        }
+      }()
+      case 2: try {
+        var v: Remotesim_InstallResponse.Installed?
+        var hadOneofValue = false
+        if let current = self.event {
+          hadOneofValue = true
+          if case .installed(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.event = .installed(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.event {
+    case .progress?: try {
+      guard case .progress(let v)? = self.event else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    }()
+    case .installed?: try {
+      guard case .installed(let v)? = self.event else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Remotesim_InstallResponse, rhs: Remotesim_InstallResponse) -> Bool {
+    if lhs.event != rhs.event {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Remotesim_InstallResponse.Stage: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0UNPACKING\0\u{1}INSTALLING\0\u{1}LAUNCHING\0")
+}
+
+nonisolated extension Remotesim_InstallResponse.Progress: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = Remotesim_InstallResponse.protoMessageName + ".Progress"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}stage\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.stage) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.stage != .unpacking {
+      try visitor.visitSingularEnumField(value: self.stage, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Remotesim_InstallResponse.Progress, rhs: Remotesim_InstallResponse.Progress) -> Bool {
+    if lhs.stage != rhs.stage {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Remotesim_InstallResponse.Installed: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = Remotesim_InstallResponse.protoMessageName + ".Installed"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}bundle_id\0\u{1}name\0\u{3}unpack_ms\0\u{3}install_ms\0\u{3}launch_ms\0\u{3}archive_bytes\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.bundleID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularUInt64Field(value: &self.unpackMs) }()
+      case 4: try { try decoder.decodeSingularUInt64Field(value: &self.installMs) }()
+      case 5: try { try decoder.decodeSingularUInt64Field(value: &self.launchMs) }()
+      case 6: try { try decoder.decodeSingularUInt64Field(value: &self.archiveBytes) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.bundleID.isEmpty {
+      try visitor.visitSingularStringField(value: self.bundleID, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if self.unpackMs != 0 {
+      try visitor.visitSingularUInt64Field(value: self.unpackMs, fieldNumber: 3)
+    }
+    if self.installMs != 0 {
+      try visitor.visitSingularUInt64Field(value: self.installMs, fieldNumber: 4)
+    }
+    if self.launchMs != 0 {
+      try visitor.visitSingularUInt64Field(value: self.launchMs, fieldNumber: 5)
+    }
+    if self.archiveBytes != 0 {
+      try visitor.visitSingularUInt64Field(value: self.archiveBytes, fieldNumber: 6)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Remotesim_InstallResponse.Installed, rhs: Remotesim_InstallResponse.Installed) -> Bool {
+    if lhs.bundleID != rhs.bundleID {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.unpackMs != rhs.unpackMs {return false}
+    if lhs.installMs != rhs.installMs {return false}
+    if lhs.launchMs != rhs.launchMs {return false}
+    if lhs.archiveBytes != rhs.archiveBytes {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

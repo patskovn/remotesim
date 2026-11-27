@@ -60,6 +60,7 @@ var targets: [Target] = [
 
 if hasIDBLibraries {
   let idb: [Target.Dependency] = [
+    .product(name: "FBArtifactStaging", package: idbPackage),
     .product(name: "FBControlCore", package: idbPackage),
     .product(name: "FBSimulatorControl", package: idbPackage),
     .product(name: "FBVideoCore", package: idbPackage),

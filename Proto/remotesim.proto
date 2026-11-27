@@ -1,6 +1,6 @@
 // What the remotesim client asks of remotesimd, the server beside a simulator.
 //
-// Three calls, over gRPC. The picture and the sound themselves do not travel
+// Four calls, over gRPC. The picture and the sound themselves do not travel
 // on them: `Stream` answers with where to find a QUIC session that carries
 // both (see Sources/RemoteSimWire).
 
@@ -20,6 +20,10 @@ service RemoteSim {
   // as long as it is open, so a client keeps one open for a burst of input and
   // closes it when the input stops.
   rpc Input(stream InputEvent) returns (InputResponse) {}
+  // Installs an app on the simulator from an archive the client sends, and
+  // says how far it has got. The call fails with the reason when the app
+  // cannot be unpacked, installed or launched.
+  rpc Install(stream InstallRequest) returns (stream InstallResponse) {}
 }
 
 message DescribeRequest {}
@@ -163,3 +167,53 @@ message InputEvent {
 }
 
 message InputResponse {}
+
+message InstallRequest {
+  message Start {
+    // Bring the app to the front once it is installed, starting it again if
+    // it was running.
+    bool launch = 1;
+  }
+  oneof payload {
+    // The first message.
+    Start start = 1;
+    // The next bytes of the archive that holds the .app bundle: a tar or a
+    // zip, the tar plain or compressed with gzip or zstd. The server tells
+    // them apart by their first bytes and unpacks as they arrive. The archive
+    // ends where the client ends its side of the call.
+    bytes chunk = 2;
+  }
+}
+
+message InstallResponse {
+  enum Stage {
+    // The archive is arriving and being unpacked.
+    UNPACKING = 0;
+    // The whole bundle is on the server's disk and the simulator is
+    // installing it.
+    INSTALLING = 1;
+    LAUNCHING = 2;
+  }
+  // Sent when a stage begins.
+  message Progress {
+    Stage stage = 1;
+  }
+  // The last message: the app is installed and, if asked for, in front.
+  message Installed {
+    string bundle_id = 1;
+    string name = 2;
+    // How long the server spent, in milliseconds. Unpacking is counted from
+    // the first byte to the last file written, so it includes the time the
+    // archive took to arrive.
+    uint64 unpack_ms = 3;
+    uint64 install_ms = 4;
+    // Zero when the app was not launched.
+    uint64 launch_ms = 5;
+    // The bytes of archive the server read.
+    uint64 archive_bytes = 6;
+  }
+  oneof event {
+    Progress progress = 1;
+    Installed installed = 2;
+  }
+}

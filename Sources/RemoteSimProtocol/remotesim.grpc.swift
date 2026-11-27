@@ -1,6 +1,6 @@
 // What the remotesim client asks of remotesimd, the server beside a simulator.
 //
-// Three calls, over gRPC. The picture and the sound themselves do not travel
+// Four calls, over gRPC. The picture and the sound themselves do not travel
 // on them: `Stream` answers with where to find a QUIC session that carries
 // both (see Sources/RemoteSimWire).
 
@@ -65,11 +65,25 @@ public enum Remotesim_RemoteSim: Sendable {
                 type: .clientStreaming
             )
         }
+        /// Namespace for "Install" metadata.
+        public enum Install: Sendable {
+            /// Request type for "Install".
+            public typealias Input = Remotesim_InstallRequest
+            /// Response type for "Install".
+            public typealias Output = Remotesim_InstallResponse
+            /// Descriptor for "Install".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "remotesim.RemoteSim"),
+                method: "Install",
+                type: .bidirectionalStreaming
+            )
+        }
         /// Descriptors for all methods in the "remotesim.RemoteSim" service.
         public static let descriptors: [GRPCCore.MethodDescriptor] = [
             Describe.descriptor,
             Stream.descriptor,
-            Input.descriptor
+            Input.descriptor,
+            Install.descriptor
         ]
     }
 }
@@ -154,6 +168,26 @@ extension Remotesim_RemoteSim {
             request: GRPCCore.StreamingServerRequest<Remotesim_InputEvent>,
             context: GRPCCore.ServerContext
         ) async throws -> GRPCCore.StreamingServerResponse<Remotesim_InputResponse>
+
+        /// Handle the "Install" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Installs an app on the simulator from an archive the client sends, and
+        /// > says how far it has got. The call fails with the reason when the app
+        /// > cannot be unpacked, installed or launched.
+        ///
+        /// - Parameters:
+        ///   - request: A streaming request of `Remotesim_InstallRequest` messages.
+        ///   - context: Context providing information about the RPC.
+        /// - Throws: Any error which occurred during the processing of the request. Thrown errors
+        ///     of type `RPCError` are mapped to appropriate statuses. All other errors are converted
+        ///     to an internal error.
+        /// - Returns: A streaming response of `Remotesim_InstallResponse` messages.
+        func install(
+            request: GRPCCore.StreamingServerRequest<Remotesim_InstallRequest>,
+            context: GRPCCore.ServerContext
+        ) async throws -> GRPCCore.StreamingServerResponse<Remotesim_InstallResponse>
     }
 
     /// Service protocol for the "remotesim.RemoteSim" service.
@@ -222,6 +256,26 @@ extension Remotesim_RemoteSim {
             request: GRPCCore.StreamingServerRequest<Remotesim_InputEvent>,
             context: GRPCCore.ServerContext
         ) async throws -> GRPCCore.ServerResponse<Remotesim_InputResponse>
+
+        /// Handle the "Install" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Installs an app on the simulator from an archive the client sends, and
+        /// > says how far it has got. The call fails with the reason when the app
+        /// > cannot be unpacked, installed or launched.
+        ///
+        /// - Parameters:
+        ///   - request: A streaming request of `Remotesim_InstallRequest` messages.
+        ///   - context: Context providing information about the RPC.
+        /// - Throws: Any error which occurred during the processing of the request. Thrown errors
+        ///     of type `RPCError` are mapped to appropriate statuses. All other errors are converted
+        ///     to an internal error.
+        /// - Returns: A streaming response of `Remotesim_InstallResponse` messages.
+        func install(
+            request: GRPCCore.StreamingServerRequest<Remotesim_InstallRequest>,
+            context: GRPCCore.ServerContext
+        ) async throws -> GRPCCore.StreamingServerResponse<Remotesim_InstallResponse>
     }
 
     /// Simple service protocol for the "remotesim.RemoteSim" service.
@@ -289,6 +343,27 @@ extension Remotesim_RemoteSim {
             request: GRPCCore.RPCAsyncSequence<Remotesim_InputEvent, any Swift.Error>,
             context: GRPCCore.ServerContext
         ) async throws -> Remotesim_InputResponse
+
+        /// Handle the "Install" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Installs an app on the simulator from an archive the client sends, and
+        /// > says how far it has got. The call fails with the reason when the app
+        /// > cannot be unpacked, installed or launched.
+        ///
+        /// - Parameters:
+        ///   - request: A stream of `Remotesim_InstallRequest` messages.
+        ///   - response: A response stream of `Remotesim_InstallResponse` messages.
+        ///   - context: Context providing information about the RPC.
+        /// - Throws: Any error which occurred during the processing of the request. Thrown errors
+        ///     of type `RPCError` are mapped to appropriate statuses. All other errors are converted
+        ///     to an internal error.
+        func install(
+            request: GRPCCore.RPCAsyncSequence<Remotesim_InstallRequest, any Swift.Error>,
+            response: GRPCCore.RPCWriter<Remotesim_InstallResponse>,
+            context: GRPCCore.ServerContext
+        ) async throws
     }
 }
 
@@ -324,6 +399,17 @@ extension Remotesim_RemoteSim.StreamingServiceProtocol {
             serializer: GRPCProtobuf.ProtobufSerializer<Remotesim_InputResponse>(),
             handler: { request, context in
                 try await self.input(
+                    request: request,
+                    context: context
+                )
+            }
+        )
+        router.registerHandler(
+            forMethod: Remotesim_RemoteSim.Method.Install.descriptor,
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Remotesim_InstallRequest>(),
+            serializer: GRPCProtobuf.ProtobufSerializer<Remotesim_InstallResponse>(),
+            handler: { request, context in
+                try await self.install(
                     request: request,
                     context: context
                 )
@@ -401,6 +487,23 @@ extension Remotesim_RemoteSim.SimpleServiceProtocol {
                 context: context
             ),
             metadata: [:]
+        )
+    }
+
+    public func install(
+        request: GRPCCore.StreamingServerRequest<Remotesim_InstallRequest>,
+        context: GRPCCore.ServerContext
+    ) async throws -> GRPCCore.StreamingServerResponse<Remotesim_InstallResponse> {
+        return GRPCCore.StreamingServerResponse<Remotesim_InstallResponse>(
+            metadata: [:],
+            producer: { writer in
+                try await self.install(
+                    request: request.messages,
+                    response: writer,
+                    context: context
+                )
+                return [:]
+            }
         )
     }
 }
@@ -486,6 +589,31 @@ extension Remotesim_RemoteSim {
             deserializer: some GRPCCore.MessageDeserializer<Remotesim_InputResponse>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Remotesim_InputResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "Install" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Installs an app on the simulator from an archive the client sends, and
+        /// > says how far it has got. The call fails with the reason when the app
+        /// > cannot be unpacked, installed or launched.
+        ///
+        /// - Parameters:
+        ///   - request: A streaming request producing `Remotesim_InstallRequest` messages.
+        ///   - serializer: A serializer for `Remotesim_InstallRequest` messages.
+        ///   - deserializer: A deserializer for `Remotesim_InstallResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func install<Result>(
+            request: GRPCCore.StreamingClientRequest<Remotesim_InstallRequest>,
+            serializer: some GRPCCore.MessageSerializer<Remotesim_InstallRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Remotesim_InstallResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.StreamingClientResponse<Remotesim_InstallResponse>) async throws -> Result
         ) async throws -> Result where Result: Sendable
     }
 
@@ -609,6 +737,40 @@ extension Remotesim_RemoteSim {
                 onResponse: handleResponse
             )
         }
+
+        /// Call the "Install" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Installs an app on the simulator from an archive the client sends, and
+        /// > says how far it has got. The call fails with the reason when the app
+        /// > cannot be unpacked, installed or launched.
+        ///
+        /// - Parameters:
+        ///   - request: A streaming request producing `Remotesim_InstallRequest` messages.
+        ///   - serializer: A serializer for `Remotesim_InstallRequest` messages.
+        ///   - deserializer: A deserializer for `Remotesim_InstallResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func install<Result>(
+            request: GRPCCore.StreamingClientRequest<Remotesim_InstallRequest>,
+            serializer: some GRPCCore.MessageSerializer<Remotesim_InstallRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Remotesim_InstallResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.StreamingClientResponse<Remotesim_InstallResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.bidirectionalStreaming(
+                request: request,
+                descriptor: Remotesim_RemoteSim.Method.Install.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
     }
 }
 
@@ -700,6 +862,35 @@ extension Remotesim_RemoteSim.ClientProtocol {
             request: request,
             serializer: GRPCProtobuf.ProtobufSerializer<Remotesim_InputEvent>(),
             deserializer: GRPCProtobuf.ProtobufDeserializer<Remotesim_InputResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "Install" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Installs an app on the simulator from an archive the client sends, and
+    /// > says how far it has got. The call fails with the reason when the app
+    /// > cannot be unpacked, installed or launched.
+    ///
+    /// - Parameters:
+    ///   - request: A streaming request producing `Remotesim_InstallRequest` messages.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func install<Result>(
+        request: GRPCCore.StreamingClientRequest<Remotesim_InstallRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.StreamingClientResponse<Remotesim_InstallResponse>) async throws -> Result
+    ) async throws -> Result where Result: Sendable {
+        try await self.install(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Remotesim_InstallRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Remotesim_InstallResponse>(),
             options: options,
             onResponse: handleResponse
         )
@@ -807,6 +998,40 @@ extension Remotesim_RemoteSim.ClientProtocol {
             producer: producer
         )
         return try await self.input(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "Install" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Installs an app on the simulator from an archive the client sends, and
+    /// > says how far it has got. The call fails with the reason when the app
+    /// > cannot be unpacked, installed or launched.
+    ///
+    /// - Parameters:
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - producer: A closure producing request messages to send to the server. Returning
+    ///       from the closure closes the request stream.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func install<Result>(
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        requestProducer producer: @Sendable @escaping (GRPCCore.RPCWriter<Remotesim_InstallRequest>) async throws -> Void,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.StreamingClientResponse<Remotesim_InstallResponse>) async throws -> Result
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.StreamingClientRequest<Remotesim_InstallRequest>(
+            metadata: metadata,
+            producer: producer
+        )
+        return try await self.install(
             request: request,
             options: options,
             onResponse: handleResponse

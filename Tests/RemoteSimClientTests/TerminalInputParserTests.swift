@@ -156,4 +156,37 @@ struct TerminalInputParserTests {
     // Device attributes, and a graphics reply with its string terminator.
     #expect(events("\u{1b}[?62;22c\u{1b}_Gi=1;OK\u{1b}\\a") == [.text("a")])
   }
+
+  // MARK: - Paste
+
+  @Test
+  func whatTheTerminalMarksAsPastedIsOnePaste() {
+    #expect(events("\u{1b}[200~/Builds/My App.app\u{1b}[201~") == [.paste("/Builds/My App.app")])
+  }
+
+  @Test
+  func aPasteKeepsItsLineEndsAndWhatIsAroundItIsTyped() {
+    #expect(events("a\u{1b}[200~one\ntwo\u{1b}[201~b") == [.text("a"), .paste("one\ntwo"), .text("b")])
+  }
+
+  @Test
+  func aPasteCutUpAnywhereIsStillOnePaste() {
+    #expect(events("\u{1b}[20", "0~/Builds/", "App.app\u{1b}[2", "01~") == [.paste("/Builds/App.app")])
+  }
+
+  @Test
+  func aPasteLongerThanAnyOtherSequenceIsKeptWhole() {
+    let long = String(repeating: "x", count: 100_000)
+    #expect(events("\u{1b}[200~" + long.prefix(60_000), long.dropFirst(60_000) + "\u{1b}[201~") == [.paste(long)])
+  }
+
+  @Test
+  func aPasteThatNeverEndsIsWhatCameOnceTheTerminalIsQuiet() {
+    #expect(events("\u{1b}[200~abc", flush: true) == [.paste("abc")])
+  }
+
+  @Test
+  func aPasteTypedIsItsTextAndKeys() {
+    #expect(TerminalInputParser.typed("one\ntwo") == [.text("one"), .key(.enter), .text("two")])
+  }
 }

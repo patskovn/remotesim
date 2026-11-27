@@ -118,6 +118,9 @@ final class KittyTerminalOutput: @unchecked Sendable {
   private var drawnFrames = 0
   private var drawnSignature: String?
   private var notice: String?
+  private var status: String?
+  /// Whether the last row has had text drawn on it, which is then there to be drawn over.
+  private var noticeRowDrawn = false
   private var drawnLayout: Layout?
   private var pressedButtons: Set<DeviceButton> = []
   private var bodyButtons = DeviceBodyButtons()
@@ -203,15 +206,36 @@ final class KittyTerminalOutput: @unchecked Sendable {
     }
   }
 
-  /// The notice as the sequence that draws it: dim, on the last row, cut to the terminal's width.
+  /// Shows a line in the notice's place for something under way, such as an install, without
+  /// drawing the picture again; nil brings the notice back.
+  func setStatus(_ text: String?) {
+    presentQueue.async {
+      self.status = text
+      self.writeToTerminal(Data(self.noticeDrawing().utf8))
+    }
+  }
+
+  /// The status, or else the notice, as the sequence that draws it: dim, on the last row, cut to
+  /// the terminal's width and filled up with spaces over what the row said before.
   private func noticeDrawing() -> String {
     var size = winsize()
-    guard let notice, ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 1, size.ws_row > 1 else {
+    let line = status ?? notice
+    guard line != nil || noticeRowDrawn, ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 1, size.ws_row > 1 else {
       return ""
     }
-    let columns = Int(size.ws_col)
-    let text = notice.count > columns ? notice.prefix(columns - 1) + "…" : Substring(notice)
-    return "\u{1b}[\(size.ws_row);1H\u{1b}[2m\(text)\u{1b}[0m"
+    noticeRowDrawn = true
+    return "\u{1b}[\(size.ws_row);1H\u{1b}[2m\(Self.noticeRow(line ?? "", columns: Int(size.ws_col)))\u{1b}[0m"
+  }
+
+  /// A line as the text of a row: cut short where it is longer, and one cell short of the row's
+  /// end, where a character would leave the cursor waiting to wrap.
+  static func noticeRow(_ line: String, columns: Int) -> String {
+    let width = columns - 1
+    guard width > 0 else {
+      return ""
+    }
+    let text = line.count > width ? line.prefix(max(0, width - 1)) + "…" : Substring(line)
+    return text + String(repeating: " ", count: max(0, width - text.count))
   }
 
   /// Writes a control sequence to the terminal, whole, between the frames.

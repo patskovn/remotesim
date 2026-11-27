@@ -16,8 +16,38 @@ import os
 struct RemoteSim: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "remotesim",
+    abstract: "Show a simulator that runs on another Mac in this terminal, drive it from here and install apps on it.",
+    discussion: "Without a subcommand this is `remotesim show`, whose options `remotesim show --help` lists.",
+    subcommands: [Show.self, Install.self],
+    defaultSubcommand: Show.self)
+}
+
+/// Where the server is, for every subcommand.
+struct ServerOptions: ParsableArguments {
+  @Option(help: "Where remotesimd listens: host:port, or unix:<socket path>.")
+  var server = "localhost:10900"
+
+  /// The server as gRPC connects to it, and its host when it has one.
+  func target() throws -> (any ResolvableTarget, String?) {
+    if server.hasPrefix("unix:") {
+      return (.unixDomainSocket(path: String(server.dropFirst("unix:".count))), nil)
+    }
+    guard let colon = server.lastIndex(of: ":"), let port = Int(server[server.index(after: colon)...]) else {
+      throw ValidationError("--server must be host:port or unix:<path>, not \(server)")
+    }
+    var host = String(server[..<colon])
+    if host.hasPrefix("["), host.hasSuffix("]") {
+      host = String(host.dropFirst().dropLast())
+    }
+    return (.dns(host: host, port: port), host)
+  }
+}
+
+struct Show: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "show",
     abstract: "Show a simulator's screen in this terminal and drive it from here.",
-    discussion: "The screen is streamed from remotesimd over QUIC and drawn with the kitty graphics protocol through shared memory, so the terminal must be on this machine and support it, as kitty, Ghostty and Rex do. The mouse on the picture is a finger on the screen, the wheel or trackpad scrolls, a right click is the Home button, the buttons drawn beside the picture are pressed by clicking them, and what is typed is typed on the device's hardware keyboard. What the simulator plays is heard on this Mac, and not on the server's while it is.")
+    discussion: "The screen is streamed from remotesimd over QUIC and drawn with the kitty graphics protocol through shared memory, so the terminal must be on this machine and support it, as kitty, Ghostty and Rex do. The mouse on the picture is a finger on the screen, the wheel or trackpad scrolls, a right click is the Home button, the buttons drawn beside the picture are pressed by clicking them, and what is typed is typed on the device's hardware keyboard. An app dropped on the terminal, as an .app bundle built for the simulator or an archive of one, is installed on the device and brought to the front. What the simulator plays is heard on this Mac, and not on the server's while it is.")
 
   enum Codec: String, ExpressibleByArgument {
     case hevc, h264
@@ -28,8 +58,7 @@ struct RemoteSim: AsyncParsableCommand {
     case full = "444"
   }
 
-  @Option(help: "Where remotesimd listens: host:port, or unix:<socket path>.")
-  var server = "localhost:10900"
+  @OptionGroup var serverOptions: ServerOptions
 
   @Option(help: "The host to reach the QUIC endpoint on. Defaults to the server's host.")
   var quicHost: String?
@@ -93,7 +122,7 @@ struct RemoteSim: AsyncParsableCommand {
 
   mutating func run() async throws {
     signal(SIGPIPE, SIG_IGN)
-    let (target, defaultQUICHost) = try parseServer()
+    let (target, defaultQUICHost) = try serverOptions.target()
     guard let quicHost = quicHost ?? defaultQUICHost else {
       throw ValidationError("--quic-host is required with a unix socket server")
     }
@@ -107,6 +136,8 @@ struct RemoteSim: AsyncParsableCommand {
     // or there is no terminal to read them from.
     var controller: DeviceController?
     var terminalInput: TerminalInput?
+    // Apps dropped on the terminal, to install one after another.
+    let (droppedApps, dropped) = AsyncStream<String>.makeStream()
     if !noControl {
       let deviceController = DeviceController(
         geometry: { kittyOutput.pictureGeometry }, buttonChanged: { kittyOutput.setPressed($0, $1) })
@@ -115,7 +146,9 @@ struct RemoteSim: AsyncParsableCommand {
         write: { kittyOutput.writeControl($0) },
         handler: { events in
           inputLog?.record(events)
-          deviceController.handle(events)
+          let (apps, rest) = DroppedApps.split(events)
+          apps.forEach { dropped.yield($0) }
+          deviceController.handle(rest)
         })
       if input.start() {
         controller = deviceController
@@ -214,8 +247,26 @@ struct RemoteSim: AsyncParsableCommand {
             }
           }
         }
-        // Ends the controller's task, which the group waits for.
-        defer { controller?.finish() }
+        group.addTask {
+          var clearing: Task<Void, Never>?
+          for await path in droppedApps {
+            clearing?.cancel()
+            await Self.install(path, on: service, showingProgressOn: kittyOutput)
+            // How it went is left to be read, then the row is the notice's again. A drop that
+            // follows takes the row over at once.
+            clearing = Task {
+              try? await Task.sleep(for: .seconds(6))
+              if !Task.isCancelled {
+                kittyOutput.setStatus(nil)
+              }
+            }
+          }
+        }
+        // Ends the controller's task and the installs', which the group waits for.
+        defer {
+          controller?.finish()
+          dropped.finish()
+        }
         try await service.stream(
           request: StreamingClientRequest { writer in
             for await message in controlMessages {
@@ -284,18 +335,32 @@ struct RemoteSim: AsyncParsableCommand {
     }
   }
 
-  private func parseServer() throws -> (any ResolvableTarget, String?) {
-    if server.hasPrefix("unix:") {
-      return (.unixDomainSocket(path: String(server.dropFirst("unix:".count))), nil)
+  /// Installs an app that was dropped on the terminal and brings it to the front, saying how far it
+  /// has got, and how it went, on the row under the picture.
+  private static func install<Transport: ClientTransport>(
+    _ path: String, on service: Remotesim_RemoteSim.Client<Transport>, showingProgressOn output: KittyTerminalOutput
+  ) async {
+    let name = (path as NSString).lastPathComponent
+    let shown = OSAllocatedUnfairLock(initialState: "")
+    let show: @Sendable (String) -> Void = { line in
+      // A chunk sent changes the line only when it changes the percentage.
+      guard shown.withLock({ last in
+        defer { last = line }
+        return last != line
+      }) else {
+        return
+      }
+      output.setStatus(line)
     }
-    guard let colon = server.lastIndex(of: ":"), let port = Int(server[server.index(after: colon)...]) else {
-      throw ValidationError("--server must be host:port or unix:<path>, not \(server)")
+    show("Installing \(name)")
+    do {
+      let installed = try await AppInstall.run(path: path, launch: true, service: service) { show(AppInstall.line(for: $0, name: name)) }
+      log("\(AppInstall.summary(of: installed)): \(AppInstall.breakdown(of: installed))")
+      show(AppInstall.summary(of: installed))
+    } catch {
+      log("cannot install \(name): \(error)")
+      show("Cannot install \(name): \(error)")
     }
-    var host = String(server[..<colon])
-    if host.hasPrefix("["), host.hasSuffix("]") {
-      host = String(host.dropFirst().dropLast())
-    }
-    return (.dns(host: host, port: port), host)
   }
 
   private func parseHostPort(_ value: String) throws -> (String, UInt16) {

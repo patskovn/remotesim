@@ -30,6 +30,9 @@ enum TerminalInputEvent: Equatable, Sendable {
   case scroll(dx: Int, dy: Int, at: TerminalMousePosition)
   case text(String)
   case key(TerminalKey)
+  /// Text the terminal put in all at once, between its paste marks: a paste, or files dropped on it,
+  /// which a terminal types the paths of.
+  case paste(String)
   /// Whether the terminal knows a private mode and can turn it on (its answer to DECRQM).
   case modeReport(mode: Int, supported: Bool)
 }
@@ -44,6 +47,13 @@ struct TerminalInputParser {
   var reportsPixels = false
 
   private var buffer: [UInt8] = []
+
+  /// What starts and ends pasted text once the terminal brackets it (mode 2004).
+  private static let pasteStart = Array("\u{1b}[200~".utf8)
+  private static let pasteEnd = Array("\u{1b}[201~".utf8)
+  /// The most a sequence may hold back while its end is waited for: a paste is long, nothing else is.
+  private static let longestPaste = 1 << 20
+  private static let longestSequence = 4096
 
   /// Whether bytes are held back that may be the start of a longer sequence.
   var hasPartialSequence: Bool { !buffer.isEmpty }
@@ -118,10 +128,30 @@ struct TerminalInputParser {
     flushText()
     buffer.removeFirst(index)
     // A sequence that never ends must not hold everything after it back for ever.
-    if buffer.count > 4096 {
+    if buffer.count > (buffer.starts(with: Self.pasteStart) ? Self.longestPaste : Self.longestSequence) {
       buffer.removeAll()
     }
     return events
+  }
+
+  /// What pasted text is when it is typed instead: the same text and keys, without the marks around it.
+  static func typed(_ pasted: String) -> [TerminalInputEvent] {
+    var parser = TerminalInputParser()
+    return parser.consume(pasted.utf8) + parser.flush()
+  }
+
+  /// The text after a paste's opening mark, which starts at `start`, up to its closing mark.
+  private func paste(at start: Int, final: Bool) -> Parsed {
+    let textStart = start + Self.pasteStart.count
+    var index = textStart
+    while index + Self.pasteEnd.count <= buffer.count {
+      if buffer[index] == 0x1B, buffer[index..<(index + Self.pasteEnd.count)].elementsEqual(Self.pasteEnd) {
+        return .complete(.paste(String(decoding: buffer[textStart..<index], as: UTF8.self)), length: index + Self.pasteEnd.count - start)
+      }
+      index += 1
+    }
+    // Cut short: what is here is all there will be.
+    return final ? .complete(.paste(String(decoding: buffer[textStart...], as: UTF8.self)), length: buffer.count - start) : .incomplete
   }
 
   private func escapeSequence(at start: Int, final: Bool) -> Parsed {
@@ -138,6 +168,9 @@ struct TerminalInputParser {
       while index < buffer.count, (0x20...0x2F).contains(buffer[index]) { index += 1 }
       guard index < buffer.count else {
         return final ? .complete(nil, length: buffer.count - start) : .incomplete
+      }
+      if buffer[start...index].elementsEqual(Self.pasteStart) {
+        return paste(at: start, final: final)
       }
       let event = controlSequence(
         parameters: String(decoding: buffer[(start + 2)..<parametersEnd], as: UTF8.self),
@@ -285,9 +318,10 @@ final class TerminalInput: @unchecked Sendable {
       return false
     }
     wakePipe = (descriptors[0], descriptors[1])
-    // Presses, releases and motion while a button is held, in the SGR encoding; then ask whether
-    // the terminal can report pixels.
-    write("\u{1b}[?1002h\u{1b}[?1006h\u{1b}[?\(Self.pixelMouseMode)$p")
+    // Presses, releases and motion while a button is held, in the SGR encoding; marks around what
+    // is pasted or dropped, so that it is told from what is typed; then ask whether the terminal
+    // can report pixels.
+    write("\u{1b}[?1002h\u{1b}[?1006h\u{1b}[?2004h\u{1b}[?\(Self.pixelMouseMode)$p")
     let thread = Thread { [self] in read() }
     thread.name = "remotesim.terminal-input"
     thread.qualityOfService = .userInteractive
@@ -396,7 +430,7 @@ private enum TerminalState {
       return
     }
     saved = nil
-    let sequence = Array("\u{1b}[?1016l\u{1b}[?1006l\u{1b}[?1002l".utf8)
+    let sequence = Array("\u{1b}[?2004l\u{1b}[?1016l\u{1b}[?1006l\u{1b}[?1002l".utf8)
     _ = sequence.withUnsafeBufferPointer { Darwin.write(STDOUT_FILENO, $0.baseAddress, $0.count) }
     tcsetattr(STDIN_FILENO, TCSANOW, &settings)
   }

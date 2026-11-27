@@ -317,6 +317,9 @@ final class DeviceController: @unchecked Sendable {
     case let .key(key):
       endGesture()
       send([Self.key(key, .down), Self.key(key, .up)])
+    case let .paste(text):
+      // Typed, as the same text would be without the terminal's marks around it.
+      TerminalInputParser.typed(text).forEach(handle)
     case .press, .drag, .release, .modeReport:
       break
     }
